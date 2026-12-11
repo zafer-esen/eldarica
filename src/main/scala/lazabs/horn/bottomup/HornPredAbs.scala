@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2023 Philipp Ruemmer. All rights reserved.
+ * Copyright (c) 2011-2026 Philipp Ruemmer. All rights reserved.
  * 
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions are met:
@@ -70,6 +70,13 @@ object HornPredAbs {
       IExpression.or(for (f <- fors) yield IExpression removePartName f), order)).negate)
   }
   
+  object PredicateGenerationFailedException
+         extends Exception("Predicate generation failed")
+
+  object ClauseWithQuantifiersException
+         extends IllegalArgumentException(
+            "Clauses with quantifiers in constraints cannot be handled")
+
   //////////////////////////////////////////////////////////////////////////////
 
   implicit def normClause2ConstraintClause(nc : NormClause) = {
@@ -116,7 +123,10 @@ class HornPredAbs[CC <% HornClauses.ConstraintClause]
 
   lazabs.GlobalParameters.get.setupApUtilDebug
   
-  val context : HornPredAbsContext[CC] = new HornPredAbsContextImpl(iClauses)
+  val context : HornPredAbsContext[CC] =
+    new HornPredAbsContextImpl(
+      iClauses,
+      intervalAnalysis = lazabs.GlobalParameters.get.intervals)
   import context._
 
   val predStore = new PredicateStore(context)

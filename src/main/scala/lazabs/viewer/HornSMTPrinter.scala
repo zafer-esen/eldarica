@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2025 Hossein Hojjat, Filip Konecny, Philipp Ruemmer.
+ * Copyright (c) 2011-2026 Hossein Hojjat, Filip Konecny, Philipp Ruemmer.
  * All rights reserved.
  * 
  * Redistribution and use in source and binary forms, with or without
@@ -63,8 +63,12 @@ object HornSMTPrinter {
     case BooleanType() => "Bool"
     case BVType(n) => "(_ BitVec " + n + ")"
     case ArrayType(index, obj) => "(Array " + type2String(index) + " " + type2String(obj) + ")"
-    case HeapType(s) => s.name
-    case HeapAddressType(heap) => heap.AddressSort.name
+    case HeapType(h) => SMTLineariser.sort2SMTString(h.HeapSort)
+    case HeapAddressType(h) => SMTLineariser.sort2SMTString(h.AddressSort)
+    case HeapAddressRangeType(h) => SMTLineariser.sort2SMTString(h.RangeSort)
+    case HeapAllocResType(h) => SMTLineariser.sort2SMTString(h.HeapAddressPairSort)
+    case HeapBatchAllocResType(h) => SMTLineariser.sort2SMTString(h.HeapRangePairSort)
+    case HeapAdtType(h, s) => SMTLineariser.sort2SMTString(s)
     case _ => "Int"
   }
   
@@ -151,13 +155,15 @@ object HornSMTPrinter {
         "(store " + printExp(ar) + " " + printExp(ind) + " " + printExp(value) + ")"
       case ConstArray(value) =>
         "((as const " + type2String(e.stype) + ") " + printExp(value) + ")"
-      case HeapFun(heap, name, exprList) =>
+      // TODO: use correct function names
+      case HeapFun(heap, fun, exprList) =>
         if (exprList.isEmpty)
-          quoteIdentifier(name)
+          quoteIdentifier(fun.name)
         else
-          "(" + quoteIdentifier(name) + " " + exprList.map(printExp).mkString(" ") + ")"
-      case HeapPred(heap, name, exprList) =>
-        "(" + quoteIdentifier(name) + " " + exprList.map(printExp).mkString(" ") + ")"
+          "(" + quoteIdentifier(fun.name) + " " + exprList.map(printExp).mkString(" ") + ")"
+      // TODO: use correct function names
+      case HeapPred(heap, pred, exprList) =>
+        "(" + quoteIdentifier(pred.name) + " " + exprList.map(printExp).mkString(" ") + ")"
       case Not(e) => "(not " + printExp(e) + ")"
       case Minus(e) => "(- " + printExp(e) + ")"
       case v@Variable(name,None) => varMap.get(name) match {
@@ -178,9 +184,27 @@ object HornSMTPrinter {
         "(/ " + printNum(num) + " " + printNum(denom) + ")"
       case BoolConst(v) => quoteIdentifier(v.toString)
 
-      case BVconst(bits, v) => "(_ bv" + v + " " + bits + ")"
-      case Int2BitVec(bits, e) => "((_ int2bv " + bits + ") " + printExp(e) +")"
-      case UnaryExpression(op : BVneg, e) => "(" + op.st + " " + printExp(e) + ")"
+      // TODO: handle all bit-vector operators
+      case BVconst(bits, v) =>
+        "(_ bv" + v + " " + bits + ")"
+      case Int2BitVec(bits, e) =>
+        "((_ int2bv " + bits + ") " + printExp(e) +")"
+      case UnaryExpression(op : BVneg, e) =>
+        "(" + op.st + " " + printExp(e) + ")"
+      case UnaryExpression(BVextract(upper, lower), e) =>
+        f"((_ extract $upper $lower) ${printExp(e)})"
+      case UnaryExpression(BV2Nat(bits), e) =>
+        "(ubv_to_int " + printExp(e) + ")"
+      case UnaryExpression(BV2Int(bits), e) =>
+        "(sbv_to_int " + printExp(e) + ")"
+      case BinaryExpression(e1, BVconcat(_, _), e2) =>
+        "(concat " + printExp(e1) + " " + printExp(e2) + ")"
+      case BinaryExpression(e1, BVadd(_), e2) =>
+        "(bvadd " + printExp(e1) + " " + printExp(e2) + ")"
+      case BinaryExpression(e1, BVsub(_), e2) =>
+        "(bvsub " + printExp(e1) + " " + printExp(e2) + ")"
+      case BinaryExpression(e1, BVmul(_), e2) =>
+        "(bvmul " + printExp(e1) + " " + printExp(e2) + ")"
 
       case _ =>
         throw new Exception("Don't know how to print expression " + e)

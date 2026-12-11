@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2025 Hossein Hojjat, Filip Konecny, Philipp Ruemmer.
+ * Copyright (c) 2011-2026 Hossein Hojjat, Filip Konecny, Philipp Ruemmer.
  * All rights reserved.
  * 
  * Redistribution and use in source and binary forms, with or without
@@ -218,12 +218,19 @@ object HornReader {
         case _                 => false
       }
 
+    object DivZeroApp {
+      def unapply(t : ITerm) : Option[ITerm] =
+        t match {
+          case IFunApp(f, Seq(s)) if isDivZeroFunction(f) => Some(s)
+          case _ => None
+        }
+    }
+
     def postVisit(t : IExpression, arg : Unit,
                   subres : Seq[IExpression]) : IExpression = t match {
-      case IFunApp(f, Seq(t)) if isDivZeroFunction(f) => {
-        val sort = Sort sortOf t
+      case ITermITE(_, DivZeroApp(s), t) => {
         println("Warning: eliminating div-zero function")
-        sort.eps(false)
+        t
       }
       case _ =>
         t update subres
@@ -254,8 +261,12 @@ class SMTHornReader protected[parser] (
   }
 
   private val reader = new BufferedReader(inputStream)
-  private val settings = Param.BOOLEAN_FUNCTIONS_AS_PREDICATES.set(
-                   ParserSettings.DEFAULT, true)
+  private val settings = {
+    var s = ParserSettings.DEFAULT
+    s = Param.BOOLEAN_FUNCTIONS_AS_PREDICATES.set(s, true)
+    s = Param.HEAP_THEORY.set(s, lazabs.GlobalParameters.get.heapTheory)
+    s
+  }
 
   private val (oriF, _, oriSignature) =
     (new SMTParser2InputAbsy(new Environment, settings, null) {
@@ -370,17 +381,18 @@ class SMTHornReader protected[parser] (
     }
 
   if (signature.theories exists {
-        case _ : SimpleArray        => false
-        case _ : ExtArray           => false
-        case _ : Heap               => false
-        case _ : ADT                => false
-        case _ : MulTheory          => false
-        case _ : DivZero            => false
-        case _ : IntValueEnumTheory => false
-        case TypeTheory             => false
-        case ModuloArithmetic       => false
-        case Rationals              => false
-        case _                      => true
+        case _ : SimpleArray                                  => false
+        case _ : ExtArray                                     => false
+        case _ : Heap                                         => false
+        case _ : ADT                                          => false
+        case _ : MulTheory                                    => false
+        case _ : DivZero                                      => false
+        case _ : IntValueEnumTheory                           => false
+        case TypeTheory                                       => false
+        case ModuloArithmetic                                 => false
+        case t if ModuloArithmetic.dependencies.exists(_==t)  => false
+        case Rationals                                        => false
+        case _                                                => true
       })
     throw new Exception ("Combination of theories is not supported: " +
                            signature.theories.mkString(", "))

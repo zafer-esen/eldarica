@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2025 Hossein Hojjat, Filip Konecny, Philipp Ruemmer,
+ * Copyright (c) 2011-2026 Hossein Hojjat, Filip Konecny, Philipp Ruemmer,
  * Pavle Subotic, Gambhir Sankalp. All rights reserved.
  * 
  * Redistribution and use in source and binary forms, with or without
@@ -43,16 +43,16 @@ import lazabs.nts._
 import lazabs.horn.parser.HornReader
 import lazabs.horn.abstractions.AbsLattice
 import lazabs.horn.abstractions.StaticAbstractionBuilder.AbstractionType
-import lazabs.horn.concurrency.CCReader
 
 import ap.util.Debug
+import ap.parameters.Param
 
 object GlobalParameters {
   object InputFormat extends Enumeration {
     val //Scala,
         Nts,
-        Prolog, SMTHorn, //UppaalOG, UppaalRG, UppaalRelational, Bip,
-        ConcurrentC, AutoDetect = Value
+        Prolog, SMTHorn,
+        AutoDetect = Value
   }
 
   object Portfolio extends Enumeration {
@@ -61,6 +61,10 @@ object GlobalParameters {
 
   object SymexEngine extends Enumeration {
     val BreadthFirstForward, DepthFirstForward, None = Value
+  }
+
+  object SolutionReconstruction extends Enumeration {
+    val WP, CEGAR = Value
   }
 
   val parameters =
@@ -92,7 +96,6 @@ class GlobalParameters extends Cloneable {
   var ntsPrint = false
   var printIntermediateClauseSets = false
   var horn = false
-  var concurrentC = false
   var symexEngine = GlobalParameters.SymexEngine.None
   var symexMaxDepth : Option[Int] = None
   var global = false
@@ -100,20 +103,19 @@ class GlobalParameters extends Cloneable {
   var splitClauses : Int = 1
   var displaySolutionProlog = false
   var displaySolutionSMT = false
+  var solutionReconstruction = GlobalParameters.SolutionReconstruction.CEGAR
   var format = GlobalParameters.InputFormat.AutoDetect
   var didIncompleteTransformation = false
   var templateBasedInterpolation = true
   var templateBasedInterpolationType : AbstractionType.Value =
     AbstractionType.RelationalEqs2
-  var templateBasedInterpolationTimeout = 2000
+  var templateBasedInterpolationTimeout = 500
   var portfolio = GlobalParameters.Portfolio.None
   var templateBasedInterpolationPrint = false
   var cegarHintsFile : String = ""
   var cegarPostHintsFile : String = ""
   var predicateOutputFile : String = ""
   var finiteDomainPredBound : Int = 0
-  var arithmeticMode : CCReader.ArithmeticMode.Value =
-    CCReader.ArithmeticMode.Mathematical
   var arrayRemoval = false
   var arrayQuantification : Option[Int] = None
   var arrayCloning : Boolean = false
@@ -139,13 +141,17 @@ class GlobalParameters extends Cloneable {
   var simplifiedCEX = false;
   var cexInSMT = false;
   var assertions = false
+  var verifySolCEX = false
   var verifyInterpolants = false
   var niaFairSplitting = false // refers to ap.parameters.Param.NonLinearSplitting
+  var heapTheory : Param.HeapTheory.Value = Param.HeapTheory.Native
   var minePredicates = false
   var timeoutChecker : () => Unit = () => ()
 
-  def needFullSolution = assertions || displaySolutionProlog || displaySolutionSMT
-  def needFullCEX = assertions || plainCEX || !pngNo
+  def needFullSolution =
+    assertions || displaySolutionProlog || displaySolutionSMT || verifySolCEX
+  def needFullCEX =
+    assertions || plainCEX || !pngNo || verifySolCEX
 
   def setLogLevel(level : Int) : Unit = level match {
     case x if x <= 0 => { // no logging
@@ -188,13 +194,13 @@ class GlobalParameters extends Cloneable {
     that.ntsPrint = this.ntsPrint
     that.printIntermediateClauseSets = this.printIntermediateClauseSets
     that.horn = this.horn
-    that.concurrentC = this.concurrentC
     that.global = this.global
     that.symexEngine = this.symexEngine
     that.disjunctive = this.disjunctive
     that.splitClauses = this.splitClauses
     that.displaySolutionProlog = this.displaySolutionProlog
     that.displaySolutionSMT = this.displaySolutionSMT
+    that.solutionReconstruction = this.solutionReconstruction
     that.format = this.format
     that.didIncompleteTransformation = this.didIncompleteTransformation
     that.templateBasedInterpolation = this.templateBasedInterpolation
@@ -206,7 +212,6 @@ class GlobalParameters extends Cloneable {
     that.cegarPostHintsFile = this.cegarPostHintsFile
     that.predicateOutputFile = this.predicateOutputFile
     that.finiteDomainPredBound = this.finiteDomainPredBound
-    that.arithmeticMode = this.arithmeticMode
     that.arrayRemoval = this.arrayRemoval
     that.expandADTArguments = this.expandADTArguments
     that.arrayCloning = this.arrayCloning
@@ -230,8 +235,10 @@ class GlobalParameters extends Cloneable {
     that.cexInSMT = this.cexInSMT
     that.simplifiedCEX = this.simplifiedCEX
     that.assertions = this.assertions
+    that.verifySolCEX = this.verifySolCEX
     that.verifyInterpolants = this.verifyInterpolants
     that.timeoutChecker = this.timeoutChecker
+    that.heapTheory = this.heapTheory
   }
 
   override def clone : GlobalParameters = {
@@ -323,7 +330,7 @@ object Main {
   
 
   val greeting =
-    "Eldarica v2.1\n(C) Copyright 2012-2024 Hossein Hojjat and Philipp Ruemmer"
+    "Eldarica v2.3\n(C) Copyright 2012-2026 Hossein Hojjat and Philipp Ruemmer"
 
   def doMain(args: Array[String],
              stoppingCond : => Boolean) : Unit = try {
@@ -366,16 +373,18 @@ object Main {
       case "-sol" :: rest => displaySolutionProlog = true; arguments(rest)
       case "-ssol" :: rest => displaySolutionSMT = true; arguments(rest)
 
+      case "-solutionReconstruction:wp" :: rest =>
+        solutionReconstruction = GlobalParameters.SolutionReconstruction.WP;
+        arguments(rest)
+      case "-solutionReconstruction:cegar" :: rest =>
+        solutionReconstruction = GlobalParameters.SolutionReconstruction.CEGAR;
+        arguments(rest)
+
       case "-in" :: rest => setInputToSTDIN; arguments(rest)
 
       case "-ints" :: rest => format = InputFormat.Nts; arguments(rest)
-      case "-conc" :: rest => format = InputFormat.ConcurrentC; arguments(rest)
       case "-hin" :: rest => format = InputFormat.Prolog; arguments(rest)
       case "-hsmt" :: rest => format = InputFormat.SMTHorn; arguments(rest)
-//      case "-uppog" :: rest => format = InputFormat.UppaalOG; arguments(rest)
-//      case "-upprg" :: rest => format = InputFormat.UppaalRG; arguments(rest)
-//      case "-upprel" :: rest => format = InputFormat.UppaalRelational; arguments(rest)
-//      case "-bip" :: rest =>  format = InputFormat.Bip; arguments(rest)
 
       case "-abstract" :: rest => templateBasedInterpolation = true; arguments(rest)
       case "-abstractPO" :: rest => {
@@ -453,18 +462,6 @@ object Main {
         arguments(rest)
       }
 
-      case arithMode :: rest if (arithMode startsWith "-arithMode:") => {
-        arithmeticMode = arithMode match {
-          case "-arithMode:math"  => CCReader.ArithmeticMode.Mathematical
-          case "-arithMode:ilp32" => CCReader.ArithmeticMode.ILP32
-          case "-arithMode:lp64"  => CCReader.ArithmeticMode.LP64
-          case "-arithMode:llp64" => CCReader.ArithmeticMode.LLP64
-          case _                  =>
-            throw new MainException("Unrecognised mode " + arithMode)
-        }
-        arguments(rest)
-      }
-
       case "-n" :: rest => spuriousness = false; arguments(rest)
 //      case "-i" :: rest => interpolation = true; arguments(rest)
       case "-lbe" :: rest => lbe = true; arguments(rest)
@@ -474,6 +471,15 @@ object Main {
           arrayQuantification = None
         else
           arrayQuantification = Some(arrayQuans.drop(12).toInt)
+        arguments(rest)
+
+      case heapSolver :: rest if (heapSolver.startsWith("-heapSolver:")) =>
+        heapSolver match {
+          case "-heapSolver:native" =>
+            heapTheory = Param.HeapTheory.Native
+          case "-heapSolver:array" =>
+            heapTheory = Param.HeapTheory.Array
+        }
         arguments(rest)
 
       case "-cloneArrays" :: rest => arrayCloning = true; arguments(rest)
@@ -515,20 +521,19 @@ object Main {
       case "-cexSimplified" :: rest => simplifiedCEX = true; arguments(rest)
       case "-assert" :: rest => GlobalParameters.get.assertions = true; arguments(rest)
       case "-verifyInterpolants" :: rest => verifyInterpolants = true; arguments(rest)
+      case "-verifySolutions" :: rest => verifySolCEX = true; arguments(rest)
       case "-h" :: rest => println(greeting + "\n\nUsage: eld [options] file\n\n" +
           "General options:\n" +
           " -h                Show this information\n" +
           " -in               Read from standard input (defaults to Horn SMT format)\n" +
-          " -assert           Enable assertions in Eldarica\n" +
+          " -assert           Enable debugging assertions. This implies -verifySolutions\n" +
+          " -verifySolutions  Generate and verify (but do not output) models and proofs\n" +
           " -log:n            Display progress based on verbosity level n (0 <= n <= 3)\n" +
           "                     1: Statistics only\n" +
           "                     2: Invariants included\n" +
           "                     3: Includes counterexamples\n" +
           " -statistics       Equivalent to -log:1; displays statistics only\n" +
           " -log              Equivalent to -log:2; displays progress and invariants\n" +
-          " -logPreds:<preds> Log only predicates containing the specified substrings,\n" +
-          "                     separated by commas. E.g., -logPreds=p1,p2 logs any\n" +
-          "                     predicate with 'p1' or 'p2' in its name\n" +
           " -t:time           Set timeout (in seconds)\n" +
           " -cex              Show textual counterexamples\n" +
           " -scex             Show textual counterexamples in SMT-LIB format\n" +
@@ -557,6 +562,9 @@ object Main {
           " -postHints:f      Read hints for processed clauses from a file\n" +
           " -pHints           Print initial predicates and abstraction templates\n" +
           " -pPredicates:f    Output predicates computed by CEGAR to a file\n" +
+          " -logPreds:<preds> Log only predicates containing the specified substrings,\n" +
+          "                     separated by commas. E.g., -logPreds=p1,p2 logs any\n" +
+          "                     predicate with 'p1' or 'p2' in its name\n" +
           " -sym              Use symbolic execution with the default engine (bfs)\n" +
           " -sym:x            Use symbolic execution where x : {dfs, bfs}\n" +
           "                     {dfs: depth-first forward, bfs: breadth-first forward}\n" +
@@ -566,7 +574,7 @@ object Main {
 //          " -abstract\tUse interpolation abstraction for better interpolants (default)\n" +
           " -abstract:t       Interp. abstraction: off, manual, term, oct,\n" +
           "                     relEqs, relIneqs, relEqs2 (default), relIneqs2\n" +
-          " -abstractTO:t     Timeout (s) for abstraction search (default: 2.0)\n" +
+          " -abstractTO:t     Timeout (s) for abstraction search (default: 0.5s)\n" +
           " -abstractPO       Run with and w/o interpolation abstraction in parallel\n" +
           " -portfolio        Run different standard configurations in parallel\n" +
           " -splitClauses:n   Aggressiveness when splitting disjunctions in clauses\n" +
@@ -575,16 +583,7 @@ object Main {
           "\n" +
           " -hin              Expect input in Prolog Horn format\n" +
           " -hsmt             Expect input in Horn SMT-LIB format\n" +
-          " -ints             Expect input in integer NTS format\n" +
-          " -conc             Expect input in C/C++/TA format\n" +
-//          " -bip\t\tExpect input in BIP format\n" +
-//          " -uppog\t\tExpect UPPAAL file using Owicki-Gries encoding\n" +
-//          " -upprg\t\tExpect UPPAAL file using Rely-Guarantee encoding\n" +
-//          " -upprel\tExpect UPPAAL file using Relational Encoding\n"
-          "\n" +
-          "C/C++/TA front-end:\n" +
-          " -arithMode:t      Integer semantics: math (default), ilp32, lp64, llp64\n" +
-          " -pIntermediate    Dump Horn clauses encoding concurrent programs\n"
+          " -ints             Expect input in integer NTS format\n"
           )
           false
       case arg :: _ if arg.startsWith("-") =>
@@ -631,27 +630,12 @@ object Main {
           format = InputFormat.Nts
           // then also choose -horn by default
           horn = true         
-        } 
-//        else if (fileName endsWith ".scala")
-//          format = InputFormat.Scala
-//        else if (fileName endsWith ".bip")
-//          format = InputFormat.Bip
-//        else if (fileName endsWith ".xml")
-//          format = InputFormat.UppaalOG
-        else if ((fileName endsWith ".hcc") ||
-                 (fileName endsWith ".c") ||
-                 (fileName endsWith ".cc") ||
-                 (fileName endsWith ".cpp")) {
-          format = InputFormat.ConcurrentC
-          concurrentC = true
         } else
           throw new MainException ("could not figure out the input format")
     }
 
     format match {
-      case InputFormat.Prolog | InputFormat.SMTHorn //| InputFormat.Bip |
-           //InputFormat.UppaalOG | InputFormat.UppaalRG |
-           //InputFormat.UppaalRelational 
+      case InputFormat.Prolog | InputFormat.SMTHorn
       =>
         // those formats can only be handled in Horn mode
         horn = true
@@ -661,19 +645,6 @@ object Main {
     
     if (horn) {
       
-/*      format match {
-        case InputFormat.Bip =>
-          // BIP mode
-//          lazabs.bip.HornBip.apply(fileName)
-          return
-        case InputFormat.UppaalRelational =>
-          // uses iterative relational encoding to solve the system 
-          lazabs.upp.Relational.apply(fileName, log)
-          return
-        case _ =>
-          // nothing
-      }*/
-
       val (clauseSet, absMap) = try { format match {
         case InputFormat.Prolog =>
           (lazabs.horn.parser.HornReader.apply(in), None)
@@ -681,11 +652,6 @@ object Main {
           (lazabs.horn.parser.HornReader.fromSMT(in), None)
         case InputFormat.Nts =>
           (NtsHorn(NtsWrapper(in)), None)
-/*        case InputFormat.UppaalOG =>
-          lazabs.upp.OwickiGries(fileName, templateBasedInterpolation)
-        case InputFormat.UppaalRG =>
-          lazabs.upp.RelyGuarantee(fileName, templateBasedInterpolation)
-*/
       }
       } catch {
         case t@(TimeoutException | StoppedException) => {
@@ -711,11 +677,6 @@ object Main {
         return
       }
 
-/*      val uppflag = format match {
-        case InputFormat.UppaalOG | InputFormat.UppaalRG => true
-        case _ => false
-      }*/
-
       try {
         lazabs.horn.Solve(clauseSet, absMap, global, disjunctive,
                           drawRTree, lbe)
@@ -723,63 +684,6 @@ object Main {
         case PrintingFinishedException => // nothing more to do
       }
         
-      return
-
-    } else if (concurrentC) {
-
-      val outStream =
-        if (logStat) Console.err else lazabs.horn.Util.NullStream
-
-      Console.withOut(outStream) {
-        println(
-          "---------------------------- Reading C/C++ file --------------------------------")
-      }
-
-      val system = 
-        CCReader(new java.io.BufferedReader (
-                   new java.io.FileReader(new java.io.File (fileName))),
-                 funcName,
-                 arithmeticMode)
-
-      if (prettyPrint)
-        lazabs.horn.concurrency.ReaderMain.printClauses(system)
-
-      val smallSystem = system.mergeLocalTransitions
-
-      if (prettyPrint) {
-        println
-        println("After simplification:")
-        lazabs.horn.concurrency.ReaderMain.printClauses(smallSystem)
-        return
-      }
-
-      val result = try {
-        Console.withOut(outStream) {
-          new lazabs.horn.concurrency.VerificationLoop(smallSystem).result
-        }
-      } catch {
-        case TimeoutException => {
-          println("timeout")
-          throw TimeoutException
-        }
-        case StoppedException => {
-          println("stopped")
-          throw StoppedException
-        }
-      }
-
-      result match {
-        case Left(_) =>
-          println("SAFE")
-        case Right(cex) => {
-          println("UNSAFE")
-          if (plainCEX) {
-            println
-            lazabs.horn.concurrency.VerificationLoop.prettyPrint(cex)
-          }
-        }
-      }
-
       return
     }
 

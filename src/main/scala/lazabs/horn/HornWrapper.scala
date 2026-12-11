@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2024 Hossein Hojjat and Philipp Ruemmer.
+ * Copyright (c) 2011-2025 Hossein Hojjat and Philipp Ruemmer.
  * All rights reserved.
  * 
  * Redistribution and use in source and binary forms, with or without
@@ -56,7 +56,6 @@ import lazabs.horn.abstractions.{AbsLattice, AbsReader, LoopDetector,
                                  VerificationHints, EmptyVerificationHints}
 import AbstractionRecord.AbstractionMap
 import StaticAbstractionBuilder.AbstractionType
-import lazabs.horn.concurrency.ReaderMain
 import lazabs.horn.symex.{BreadthFirstForwardSymex, DepthFirstForwardSymex, Symex}
 
 import scala.collection.mutable.{HashSet => MHashSet, HashMap => MHashMap,
@@ -65,10 +64,13 @@ import scala.collection.mutable.{HashSet => MHashSet, HashMap => MHashMap,
 
 object HornWrapper {
 
+  val verificationTimeout = 5000
+
   def verifySolution(fullSol : HornPreprocessor.Solution,
                      unsimplifiedClauses : Seq[Clause]) : Unit = {
-          // verify correctness of the solution
-          if (lazabs.Main.assertions) assert(SimpleAPI.withProver { p =>
+    // verify correctness of the solution
+    if (lazabs.Main.assertions || GlobalParameters.get.verifySolCEX)
+      assert(SimpleAPI.withProver { p =>
             import p._
             unsimplifiedClauses forall { case clause@Clause(head, body, constraint) => scope {
                 addConstants(clause.constants.toSeq.sortWith(_.name < _.name))
@@ -83,25 +85,33 @@ object HornWrapper {
                     // nothing
                 }
 
-                !! (constraint)
-                for (IAtom(pred, args) <- body)
-                  !! (subst(fullSol(pred), args.toList, 0))
-                ?? (if (head.pred == HornClauses.FALSE)
-                      i(false)
-                    else
-                      subst(fullSol(head.pred), head.args.toList, 0))
-                ??? match {
-                  case ProverStatus.Valid => true // ok
-                  case ProverStatus.Invalid => {
-                    Console.err.println("Verification of clause failed, clause is not satisfied:")
-                    Console.err.println(clause.toPrologString)
-                    Console.err.println("Countermodel: " + partialModel)
-                    false
+                try { withTimeout(verificationTimeout) {
+                  !! (constraint)
+                  for (IAtom(pred, args) <- body)
+                    !! (subst(fullSol(pred), args.toList, 0))
+                  ?? (if (head.pred == HornClauses.FALSE)
+                        i(false)
+                      else
+                        subst(fullSol(head.pred), head.args.toList, 0))
+                  ??? match {
+                    case ProverStatus.Valid => true // ok
+                    case ProverStatus.Invalid => {
+                      Console.err.println("Verification of clause failed, clause is not satisfied:")
+                      Console.err.println(clause.toPrologString)
+                      Console.err.println("Countermodel: " + partialModel)
+                      false
+                    }
+                    case s => {
+                      Console.err.println("Warning: Verification of clause was not possible:")
+                      Console.err.println(clause.toPrologString)
+                      Console.err.println("Checker said: " + s)
+                      true
+                    }
                   }
-                  case s => {
-                    Console.err.println("Warning: Verification of clause was not possible:")
+                }} catch {
+                  case SimpleAPI.TimeoutException => {
+                    Console.err.println("Warning: Timeout while verifying clause:")
                     Console.err.println(clause.toPrologString)
-                    Console.err.println("Checker said: " + s)
                     true
                   }
                 }
@@ -110,8 +120,9 @@ object HornWrapper {
 
   def verifyCEX(fullCEX : HornPreprocessor.CounterExample,
                 unsimplifiedClauses : Seq[Clause]) : Unit = {
-          // verify correctness of the counterexample
-          if (lazabs.Main.assertions) assert(SimpleAPI.withProver { p =>
+    // verify correctness of the counterexample
+    if (lazabs.Main.assertions || GlobalParameters.get.verifySolCEX)
+      assert(SimpleAPI.withProver { p =>
             import p._
             fullCEX.head._1.pred == HornClauses.FALSE &&
             (fullCEX.subdagIterator forall {

@@ -2,7 +2,7 @@
 lazy val commonSettings = Seq(
     name := "Eldarica",
     organization := "uuverifiers",
-    version := "2.1-ext",
+    version := "2.3",
     homepage := Some(url("https://github.com/uuverifiers/eldarica")),
     licenses := Seq("BSD License 2.0" -> url("https://github.com/uuverifiers/eldarica/blob/master/LICENSE")),
     scmInfo              := Some(ScmInfo(
@@ -48,7 +48,7 @@ lazy val commonSettings = Seq(
                             ),
     description          := "Eldarica is an SMT solver for systems of Constrained Horn Clauses (CHC).",
     scalaVersion := "2.11.12",
-    crossScalaVersions := Seq("2.11.12", "2.12.18"),
+    crossScalaVersions := Seq("2.11.12", "2.12.21"),
     run / fork := true,
     cancelable in Global := true,
     publishTo := Some(Resolver.file("file",  new File( "/home/compilation/public_html/maven/" )) )
@@ -95,8 +95,9 @@ lazy val parserGen = Seq(
           val cup =  parserDir / "Parser.cup"
           val hornCup =  hornParserDir / "HornParser.cup"
 
-          val jflexLib = "./tools/JFlex.jar"
-          val cupLib = "./tools/java-cup-11a.jar"
+          val toolsDir = base / "tools"
+          val jflexLib = toolsDir / "JFlex.jar"
+          val cupLib = toolsDir / "java-cup-0.11b.jar"
 
           val cache = FileFunction.cached(cacheDir,
                                           inStyle = FilesInfo.lastModified,
@@ -105,14 +106,14 @@ lazy val parserGen = Seq(
               "java -jar " + jflexLib + " -d " +
               hornParserOutputDir + " --nobak " + hornFlex).!
             scala.sys.process.Process(
-              "java -cp ./tools/ -jar " + cupLib + " -destdir " +
+              "java -jar " + cupLib + " -destdir " +
               hornParserOutputDir + " -parser Parser -symbols Symbols " +
               hornCup).!
             scala.sys.process.Process(
               "java -jar " + jflexLib + " -d " + parserOutputDir +
               " --nobak " + flex).!
             scala.sys.process.Process(
-              "java -cp ./tools/ -jar " + cupLib + " -destdir " +
+              "java -jar " + cupLib + " -destdir " +
               parserOutputDir + " -parser Parser -symbols Symbols " + cup).!
             Set(lexerFile,
                 parserFile,
@@ -126,16 +127,6 @@ lazy val parserGen = Seq(
         }.taskValue
 )
 
-lazy val ccParser = (project in file("cc-parser")).
-  settings(commonSettings: _*).
-  settings(parserSettings: _*).
-  settings(
-    name := "Eldarica-CC-parser",
-    Compile / packageBin := baseDirectory.value / "cc-parser.jar",
-    Compile / unmanagedJars += baseDirectory.value / "cc-parser.jar"
-  ).
-  disablePlugins(AssemblyPlugin)
-
 lazy val tplspecParser = (project in file("template-parser")).
   settings(commonSettings: _*).
   settings(parserSettings: _*).
@@ -146,11 +137,17 @@ lazy val tplspecParser = (project in file("template-parser")).
   ).
   disablePlugins(AssemblyPlugin)
 
+def staticNativeImage: Boolean =
+  sys.env
+    .get("ELDARICA_STATIC_NATIVE_IMAGE")
+    .exists(_.equalsIgnoreCase("true"))
+
 // Actual project
 
 lazy val root = (project in file(".")).
-    aggregate(ccParser, tplspecParser).
-    dependsOn(ccParser, tplspecParser).
+    enablePlugins(NativeImagePlugin).
+    aggregate(tplspecParser).
+    dependsOn(tplspecParser).
     settings(parserGen: _*).
     settings(commonSettings: _*).
 //
@@ -169,19 +166,20 @@ lazy val root = (project in file(".")).
            "-encoding", "UTF-8"),
     scalacOptions += (scalaVersion map { sv => sv match {
       case "2.11.12" => "-optimise"
-      case "2.12.18" => "-opt:_"
+      case "2.12.21" => "-opt:_"
     }}).value,
 //
     assembly / test := None,
+    Test / parallelExecution := false,
 //
     libraryDependencies +=
-      "net.sf.squirrel-sql.thirdparty-non-maven" % "java-cup" % "0.11a",
+      "com.github.vbmacher" % "java-cup-runtime" % "11b-20160615-2",
+//
+    libraryDependencies +=
+      "org.scala-lang.modules" %% "scala-parser-combinators" % "2.2.0",
 //
     libraryDependencies +=
       "org.antlr" % "antlr" % "3.3",
-//
-    libraryDependencies +=
-      "org.scala-lang.modules" %% "scala-xml" % "1.3.0",
 //
     libraryDependencies +=
       "org.scalactic" %% "scalactic" % "3.2.14",
@@ -189,10 +187,21 @@ lazy val root = (project in file(".")).
     libraryDependencies +=
       "org.scalatest" %% "scalatest" % "3.2.14" % "test",
 //
-//    libraryDependencies += "io.github.uuverifiers" %% "princess" % "2024-03-22"
+    libraryDependencies += "io.github.uuverifiers" %% "princess" % "2026-05-20",
 //
-    resolvers += "uuverifiers" at "https://eldarica.org/maven/",
-    libraryDependencies += "uuverifiers" %% "princess" % "nightly-SNAPSHOT"
+//    resolvers += "uuverifiers" at "https://eldarica.org/maven/",
+//    libraryDependencies += "uuverifiers" %% "princess" % "2026-04-22",
+//
+    nativeImageInstalled := true,
+    // point to your GraalVM (recommended via env var)
+    //nativeImageGraalHome := file(sys.env("GRAALVM_HOME")).toPath,
 
+    nativeImageOptions ++= Seq(
+      "--no-fallback",
+      "-H:+ReportExceptionStackTraces",
+      "-R:StackSize=20m"
+    ) ++ Seq("--static", "--libc=musl").filter(x => staticNativeImage),
+
+    nativeImageAgentMerge := true
 )
 //

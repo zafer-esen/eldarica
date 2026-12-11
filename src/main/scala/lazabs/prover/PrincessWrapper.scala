@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2025 Hossein Hojjat and Philipp Ruemmer.
+ * Copyright (c) 2011-2026 Hossein Hojjat and Philipp Ruemmer.
  * All rights reserved.
  * 
  * Redistribution and use in source and binary forms, with or without
@@ -33,14 +33,16 @@ package lazabs.prover
 import lazabs.ast.ASTree._
 import lazabs.types._
 import ap.basetypes._
+import ap.basetypes.IdealInt._
 import ap.parser._
 import ap.parser.IExpression._
 import ap.terfor.ConstantTerm
 import ap.terfor.conjunctions.Quantifier
-import ap.theories.Heap.{AddressSort, HeapSort}
 import ap.theories._
+import ap.theories.heaps.Heap
 import ap.theories.nia.GroebnerMultiplication
 import ap.theories.rationals.Rationals
+import ap.types.MonoSortedIFunction
 import lazabs.horn.extendedquantifiers.theories.AbstractExtendedQuantifier
 
 import scala.collection.mutable.LinkedHashMap
@@ -101,8 +103,12 @@ object PrincessWrapper {
     case BVType(n)                => ModuloArithmetic.UnsignedBVSort(n)
     case ArrayType(index, obj)    => ExtArray(List(toNormalBool(type2Sort(index))),
                                               toNormalBool(type2Sort(obj))).sort
-    case HeapType(s)              => s
-    case HeapAddressType(hs)      => hs.AddressSort
+    case HeapType(h)              => h.HeapSort
+    case HeapAddressType(h)       => h.AddressSort
+    case HeapAddressRangeType(h)  => h.RangeSort
+    case HeapAllocResType(h)      => h.HeapAddressPairSort
+    case HeapBatchAllocResType(h) => h.HeapRangePairSort
+    case HeapAdtType(h, s)        => s
     case _ =>
       throw new Exception("Unhandled type: " + t)
   }
@@ -123,6 +129,16 @@ object PrincessWrapper {
       RatT
     case Sort.Bool | Sort.MultipleValueBool =>
       BoolT
+    case s@Heap.HeapRelatedSort(h) => {
+      s match {
+        case h.HeapSort            => HeapType(h)
+        case h.AddressSort         => HeapAddressType(h)
+        case h.RangeSort           => HeapAddressRangeType(h)
+        case h.HeapAddressPairSort => HeapAllocResType(h)
+        case h.HeapRangePairSort   => HeapBatchAllocResType(h)
+        case s if h.userHeapSorts.contains(s) => HeapAdtType(h, s)
+      }
+    }
     case s : ADT.ADTProxySort =>
       AdtType(s) // ??? s.adtTheory is the ADT
     case ModuloArithmetic.UnsignedBVSort(n) =>
@@ -131,10 +147,8 @@ object PrincessWrapper {
       ArrayType(IntT, IntT)
     case ExtArray.ArraySort(theory) if theory.indexSorts.size == 1 =>
       ArrayType(sort2Type(theory.indexSorts.head), sort2Type(theory.objSort))
-    case s : HeapSort =>
-      HeapType(s)
-    case s : AddressSort =>
-      HeapAddressType(s.heapTheory)
+    case Sort.Interval(_, _) =>
+      IntT
     case _ =>
       throw new Exception("Unhandled sort: " + s)
   }
@@ -288,13 +302,12 @@ class PrincessWrapper {
         adt.termSize(sortNum)(f2pterm(v))
 
       // Heap theory
-      case HeapFun(heap, name, exprList) =>
-        val Some(fun) = heap.functions.find(_.name == name)
+      
+      case HeapFun(heap, fun, exprList) =>
         val termArgs = exprList.map(f2pterm(_))
         fun(termArgs : _*)
 
-      case HeapPred(heap, name, exprList) =>
-        val Some(pred) = heap.predicates.find(_.name == name)
+      case HeapPred(heap, pred, exprList) =>
         val termArgs = exprList.map(f2pterm(_))
         pred(termArgs : _*)
 
@@ -331,7 +344,7 @@ class PrincessWrapper {
       case UnaryExpression(Int2BV(bits), arg) =>
         ModuloArithmetic.cast2UnsignedBV(bits, f2pterm(arg))
 
-      case Variable(vname,Some(i)) => IVariable(i)
+      case ex@Variable(vname,Some(i)) => ISortedVariable(i, type2Sort(ex.stype))
       case NumericalConst(e) => IIntLit(ap.basetypes.IdealInt(e.bigInteger))
       case RationalConst(num, denom) =>
         Rationals.Fraction(IIntLit(ap.basetypes.IdealInt(num.bigInteger)),
@@ -372,7 +385,6 @@ class PrincessWrapper {
       case BVlshr(bits)=> Some((ModuloArithmetic.bv_lshr, bits))
       case BVashr(bits)=> Some((ModuloArithmetic.bv_ashr, bits))
       case BVxor(bits) => Some((ModuloArithmetic.bv_xor, bits))
-      case BVxnor(bits)=> Some((ModuloArithmetic.bv_xnor, bits))
       case BVcomp(bits)=> Some((ModuloArithmetic.bv_comp, bits))
       case _           => None
     }
@@ -486,6 +498,11 @@ class PrincessWrapper {
       case IFunApp(ExtArray.Const(theory), Seq(value)) =>
         ConstArray(rvT(value)).stype(sort2Type(theory.sort))
 
+      // Theory of heap
+      case IFunApp(f@Heap.HeapRelatedFunction(h), e) ::: s => {
+        HeapFun(h, f, e.map(rvT(_)))
+      }
+
       // General ADTs
       case IFunApp(ADT.TermSize(adt, sortNum), Seq(e)) =>
         ADTsize(adt, sortNum, rvT(e))
@@ -496,15 +513,12 @@ class PrincessWrapper {
       case IFunApp(f@ADT.CtorId(adt, sortNum), Seq(e)) =>
         ADTtest(adt, sortNum, rvT(e))
 
-      // Theory of heaps
-      case IFunApp(f@Heap.HeapFunExtractor(h), e) =>
-        HeapFun(h, f.name, e.map(rvT(_)))
-
       // Theory of extended quantifiers
       case IFunApp(f@AbstractExtendedQuantifier.Morphism(extQuantifier), e) =>
         ExtQuantifierFun(extQuantifier, e.map(rvT(_)))
 
       // Bit-vectors
+
       case IFunApp(ModuloArithmetic.mod_cast,
                    Seq(IIntLit(IdealInt.ZERO),
                        IIntLit(upper), IIntLit(value))) => {
@@ -562,7 +576,9 @@ class PrincessWrapper {
         val sub = rvT(arg)
         sub.stype match {
           case BVType(bits) =>
-            UnaryExpression(BV2Int(bits), sub).stype(IntT)
+            UnaryExpression(BV2Nat(bits), sub).stype(IntT)
+          case IntegerType() =>
+            sub
           case t =>
             throw new Exception("Unhandled type: " + t)
         }
@@ -610,8 +626,8 @@ class PrincessWrapper {
             Variable(noVersion,None).stype(sort2Type(sort))
         }
       }
-      case IVariable(index) =>
-        Variable("_" + index,Some(index)).stype(IntT)      
+      case IVariable(index) ::: sort =>
+        Variable("_" + index,Some(index)).stype(sort2Type(sort))
       case IIntLit(value) =>
         NumericalConst(value.bigIntValue).stype(IntT)
       case Rationals.Fraction(IIntLit(num), IIntLit(denom)) =>
@@ -685,6 +701,10 @@ class PrincessWrapper {
       case INot(e) => Not(rvF(e).stype(BoolT))
       case IBoolLit(b) => BoolConst(b)
 
+      // Heap theory
+      case IAtom(pred@Heap.HeapRelatedPredicate(h), e) =>
+        HeapPred(h, pred, e.map(rvT(_)))
+
       // Rationals
       case IAtom(Rationals.lessThan, Seq(e1, e2)) =>
         LessThan(rvT(e1).stype(RatT), rvT(e2).stype(RatT))
@@ -697,9 +717,6 @@ class PrincessWrapper {
         BinaryExpression(rvT(left), pred2BVBinOp(pred)(bits),
                          rvT(right)).stype(BoolT)
 
-      // Heap theory
-      case IAtom(pred@Heap.HeapPredExtractor(h), e) =>
-        HeapPred(h, pred.name, e.map(rvT(_)))
       case _ =>
         println("Error in conversion from Princess to Eldarica (IFormula): " + t + " subclass of " + t.getClass)
         BoolConst(false)
@@ -722,8 +739,7 @@ class PrincessWrapper {
       ModuloArithmetic.bv_shl -> ((bits:Int) => (BVshl(bits), BVType(bits))),
       ModuloArithmetic.bv_lshr-> ((bits:Int) => (BVlshr(bits), BVType(bits))),
       ModuloArithmetic.bv_ashr-> ((bits:Int) => (BVashr(bits), BVType(bits))),
-      ModuloArithmetic.bv_xor -> ((bits:Int) => (BVxor(bits), BVType(bits))),
-      ModuloArithmetic.bv_xnor-> ((bits:Int) => (BVxnor(bits), BVType(bits)))
+      ModuloArithmetic.bv_xor -> ((bits:Int) => (BVxor(bits), BVType(bits)))
     )
 
   private val pred2BVBinOp : Map[IExpression.Predicate, Int => BinaryOperator] =

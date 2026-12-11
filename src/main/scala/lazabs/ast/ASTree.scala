@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2025 Hossein Hojjat, Philipp Ruemmer. All rights reserved.
+ * Copyright (c) 2011-2026 Hossein Hojjat, Philipp Ruemmer. All rights reserved.
  * 
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions are met:
@@ -30,9 +30,11 @@
 package lazabs.ast
 
 import lazabs.types._
-import ap.theories.{ADT, Heap}
-import lazabs.horn.extendedquantifiers.theories.AbstractExtendedQuantifier
 
+import ap.theories.{ADT, Heap, Theory, TheoryCollector, TheoryRegistry}
+import ap.parser.IFunction
+import ap.parser.IExpression.{Predicate => PPredicate}
+import lazabs.horn.extendedquantifiers.theories.AbstractExtendedQuantifier
 
 object ASTree {
   sealed abstract class ASTree extends ScalaType
@@ -106,17 +108,16 @@ object ASTree {
                      v: Expression) extends Expression
 
   // Heap theory
-  case class HeapFun(heap: Heap, name: String,
+  case class HeapFun(heap: Heap, fun : IFunction,
                      exprList: Seq[Expression]) extends Expression
-  case class HeapPred(heap: Heap, name: String,
-                     exprList: Seq[Expression]) extends Expression
+  case class HeapPred(heap: Heap, pred: PPredicate,
+                      exprList: Seq[Expression]) extends Expression
 
   // Extended quantifiers
   case class ExtQuantifierFun(extQuantifier: AbstractExtendedQuantifier,
                               exprList: Seq[Expression]) extends Expression
 
   // Bit-vectors
-
   case class BVconst(bits: Int, num : BigInt) extends Expression
 
   case class BVconcat(bits1 : Int, bits2 : Int)
@@ -143,7 +144,6 @@ object ASTree {
   case class BVlshr(bits : Int)  extends BinaryOperator("bvlshr")
   case class BVashr(bits : Int)  extends BinaryOperator("bvashr")
   case class BVxor(bits : Int)   extends BinaryOperator("bvxor")
-  case class BVxnor(bits : Int)  extends BinaryOperator("bvxnor")
 
   case class BVult(bits : Int)   extends BinaryOperator("bvult")
   case class BVule(bits : Int)   extends BinaryOperator("bvule")

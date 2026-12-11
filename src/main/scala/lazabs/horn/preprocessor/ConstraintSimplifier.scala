@@ -676,6 +676,10 @@ class ConstraintSimplifier extends HornPreprocessor {
                 s
             }
 
+          case s @ Eq(IFunApp(ADT.Constructor(adt, ctorNum), args), Const(k))
+            if adt.isEnum(adt.sortOfCtor(ctorNum)) =>
+            adt.ctorIdsPerSort(adt.sortOfCtor(ctorNum)).indexOf(ctorNum) === k
+
           case s => s
         }
     }
@@ -736,8 +740,6 @@ class ConstraintSimplifier extends HornPreprocessor {
     var body      = oriBody
     var conjuncts = flattenConstraint(LiteralEvaluator(constraint))
 
-    if (conjuncts exists (_.isFalse))
-      throw InconsistencyException
     val containsFunctions =
       !ContainsSymbol.isPresburger(constraint)
 
@@ -747,6 +749,9 @@ class ConstraintSimplifier extends HornPreprocessor {
     var cont    = true
     while (cont) {
       cont = false
+
+      if (conjuncts exists (_.isFalse))
+        throw InconsistencyException
 
       for ((newBody, newConjuncts, newPersistentEqs) <-
              inlineEquations(headSyms, body, conjuncts, persistentEqs)) {
