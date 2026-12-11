@@ -164,8 +164,7 @@ class ExtendedQuantifierTests
     "holds" in {
       solve(clauses(sum === 30), op) should beSat
     }
-    // ignored: the counterexample back-translation fails
-    "negation fails" ignore {
+    "negation fails" in {
       solve(clauses(sum =/= 30), op) should beUnsat
     }
   }
@@ -188,8 +187,7 @@ class ExtendedQuantifierTests
     "holds" in {
       solve(clauses(holds), forallOp(exq)) should beSat
     }
-    // ignored: the counterexample back-translation fails
-    "negation fails" ignore {
+    "negation fails" in {
       solve(clauses(!holds), forallOp(exq)) should beUnsat
     }
   }
@@ -211,8 +209,7 @@ class ExtendedQuantifierTests
       val exq = existsExq(a1, i, select(a1, i) === 2)
       solve(clauses(exq), existsOp(exq)) should beSat
     }
-    // ignored: the counterexample back-translation fails
-    "with a value outside the range" ignore {
+    "with a value outside the range" in {
       val exq = existsExq(a1, i, select(a1, i) === 4)
       solve(clauses(exq), existsOp(exq)) should beUnsat
     }
@@ -236,8 +233,7 @@ class ExtendedQuantifierTests
       solve(clauses(exq), new BooleanInstrumentationOperator(exq, None)) should
         beSat
     }
-    // ignored: the counterexample back-translation fails
-    "with a wrong count" ignore {
+    "with a wrong count" in {
       val exq = numofExq(a1, i, select(a1, i) > 1)
       solve(clauses(exq), new BooleanInstrumentationOperator(exq, None)) should
         beUnsat
@@ -373,8 +369,7 @@ class ExtendedQuantifierTests
     "holds" in {
       solve(clauses(holds), forallOp(exq)) should beSat
     }
-    // ignored: the counterexample back-translation fails
-    "negation fails" ignore {
+    "negation fails" in {
       solve(clauses(!holds), forallOp(exq)) should beUnsat
     }
   }
