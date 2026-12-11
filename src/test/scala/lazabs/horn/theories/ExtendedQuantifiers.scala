@@ -57,10 +57,10 @@ class ExtendedQuantifierTests
   ap.util.Debug enableAllAssertions true
   lazabs.GlobalParameters.get.assertions = true
 
-  def solve(clauses : Seq[Clause], instOp : InstrumentationOperator) =
+  def solve(clauses : Seq[Clause], instOps : InstrumentationOperator*) =
     hideOutput {
       new InstrumentationLoop(clauses, EmptyVerificationHints,
-                              Map(instOp.exq -> instOp)).result
+                              instOps.map(op => op.exq -> op).toMap).result
     }
 
   val ar = ExtArray(List(Sort.Integer), Sort.Integer)
@@ -84,20 +84,16 @@ class ExtendedQuantifierTests
 
   /**
    * An extended quantifier over `ar` that aggregates the values of `pred`.
-   * @param pred A formula over the array access `select(a, ind)` and the
-   *             index `ind`.
+   * @param pred The predicate `p(o, i)` on the object `o` at index `i`.
    */
   def withPredicate(name           : String,
                     identity       : ITerm,
                     reduceOp       : (ITerm, ITerm) => ITerm,
                     rangeLo        : Option[RangeFormula],
                     rangeHi        : Option[RangeFormula],
-                    a              : ITerm,
-                    ind            : ITerm,
-                    pred           : IFormula,
+                    pred           : (ITerm, ITerm) => IFormula,
                     alienConstants : Seq[ConstantTerm] = Seq())
                   : ExtendedQuantifierWithPredicate = {
-    val access = select(a, ind)
     val exq = new ExtendedQuantifierWithPredicate(
       name           = name,
       arrayTheory    = ar,
@@ -106,31 +102,28 @@ class ExtendedQuantifierTests
       invReduceOp    = None,
       rangeFormulaLo = rangeLo,
       rangeFormulaHi = rangeHi,
-      predicate      = (o : ITerm, j : ITerm) => expr2Term(
-        ExpressionReplacingVisitor(
-          ExpressionReplacingVisitor(pred, access, o), ind, j)),
+      predicate      = (o, i) => expr2Term(pred(o, i)),
       alienConstants = alienConstants)
     TheoryRegistry register exq
     exq
   }
 
-  def forallExq(a : ITerm, ind : ITerm, pred : IFormula,
+  def forallExq(pred           : (ITerm, ITerm) => IFormula,
                 alienConstants : Seq[ConstantTerm] = Seq()) =
     withPredicate("\\forall", expr2Term(IBoolLit(true)),
                   (x, y) => expr2Term(expr2Formula(x) &&& expr2Formula(y)),
-                  Some(forallLo), Some(forallHi), a, ind, pred,
-                  alienConstants)
+                  Some(forallLo), Some(forallHi), pred, alienConstants)
 
-  def existsExq(a : ITerm, ind : ITerm, pred : IFormula) =
+  def existsExq(pred : (ITerm, ITerm) => IFormula) =
     withPredicate("\\exists", expr2Term(IBoolLit(false)),
                   (x, y) => expr2Term(expr2Formula(x) ||| expr2Formula(y)),
-                  Some(existsLo), Some(existsHi), a, ind, pred)
+                  Some(existsLo), Some(existsHi), pred)
 
   // a count is valid only for the exact range
-  def numofExq(a : ITerm, ind : ITerm, pred : IFormula) =
+  def numofExq(pred : (ITerm, ITerm) => IFormula) =
     withPredicate("\\numof", IIntLit(0),
                   (x, y) => ite(expr2Formula(y), x +++ 1, x),
-                  None, None, a, ind, pred)
+                  None, None, pred)
 
   def forallOp(exq : ExtendedQuantifierWithPredicate) =
     new BooleanInstrumentationOperator(exq, Some(r => expr2Formula(r)))
@@ -174,7 +167,7 @@ class ExtendedQuantifierTests
     val i  = new ConstantTerm("i")
     val p  = for (k <- 0 until 2)
              yield MonoSortedPredicate("p" + k, List(IntArray, Sort.Integer))
-    val exq = forallExq(a1, i, select(a1, i) === i)
+    val exq = forallExq((o, j) => o === j)
 
     def clauses(assertion : IFormula) = List(
       p(0)(a1, i)     :- (i === 0),
@@ -206,11 +199,11 @@ class ExtendedQuantifierTests
     )
 
     "with a value in the range" in {
-      val exq = existsExq(a1, i, select(a1, i) === 2)
+      val exq = existsExq((o, _) => o === 2)
       solve(clauses(exq), existsOp(exq)) should beSat
     }
     "with a value outside the range" in {
-      val exq = existsExq(a1, i, select(a1, i) === 4)
+      val exq = existsExq((o, _) => o === 4)
       solve(clauses(exq), existsOp(exq)) should beUnsat
     }
   }
@@ -229,12 +222,12 @@ class ExtendedQuantifierTests
     )
 
     "with the right count" in {
-      val exq = numofExq(a1, i, select(a1, i) > 0)
+      val exq = numofExq((o, _) => o > 0)
       solve(clauses(exq), new BooleanInstrumentationOperator(exq, None)) should
         beSat
     }
     "with a wrong count" in {
-      val exq = numofExq(a1, i, select(a1, i) > 1)
+      val exq = numofExq((o, _) => o > 1)
       solve(clauses(exq), new BooleanInstrumentationOperator(exq, None)) should
         beUnsat
     }
@@ -252,7 +245,7 @@ class ExtendedQuantifierTests
       val p = for (k <- 0 until 2)
               yield MonoSortedPredicate(
                 "p" + k, List(IntArray, Sort.Integer, Sort.Integer))
-      val exq = forallExq(a1, i, select(a1, i) === c, Seq(c))
+      val exq = forallExq((o, _) => o === c, Seq(c))
       val clauses = List(
         p(0)(a1, i, c2)     :- (i === 0, c2 === 42),
         p(0)(a1, i + 1, c0) :- (p(0)(a1, i, c0), c0 === select(a1, i),
@@ -276,7 +269,7 @@ class ExtendedQuantifierTests
               yield MonoSortedPredicate(
                 "p" + k, List(IntArray, Sort.Integer, Sort.Integer,
                               Sort.Integer))
-      val exq = forallExq(a1, i, select(a1, i) === d, Seq(d))
+      val exq = forallExq((o, _) => o === d, Seq(d))
       val clauses = List(
         p(0)(a1, i, c, d)      :- (i === 0, c === 42, d === 3),
         p(0)(a1, i + 1, c0, d) :- (p(0)(a1, i, c0, d), c0 === select(a1, i),
@@ -301,7 +294,7 @@ class ExtendedQuantifierTests
     val i  = new ConstantTerm("i")
     val p  = for (k <- 0 until 3)
              yield MonoSortedPredicate("p" + k, List(IntArray, Sort.Integer))
-    val exq = forallExq(a1, i, select(a1, i) === i)
+    val exq = forallExq((o, j) => o === j)
 
     def clauses(assertion : IFormula) = List(
       p(0)(a1, i)     :- (i === 0),
@@ -312,12 +305,10 @@ class ExtendedQuantifierTests
     )
     val holds = expr2Formula(exq.morphism(a1, 0, 3)) // [0, 3)
 
-    // ignored: the result is unsat
-    "holds" ignore {
+    "holds" in {
       solve(clauses(holds), forallOp(exq)) should beSat
     }
-    // ignored: the result is sat
-    "negation fails" ignore {
+    "negation fails" in {
       solve(clauses(!holds), forallOp(exq)) should beUnsat
     }
   }
@@ -328,7 +319,7 @@ class ExtendedQuantifierTests
     val i  = new ConstantTerm("i")
     val p  = for (k <- 0 until 3)
              yield MonoSortedPredicate("p" + k, List(IntArray, Sort.Integer))
-    val exq = forallExq(a1, i, select(a1, i) === i)
+    val exq = forallExq((o, j) => o === j)
 
     def clauses(assertion : IFormula) = List(
       p(0)(a1, i)     :- (i === 0),
@@ -339,12 +330,10 @@ class ExtendedQuantifierTests
     )
     val holds = expr2Formula(exq.morphism(a1, 0, 3)) // [0, 3)
 
-    // ignored: the result is unsat
-    "holds" ignore {
+    "holds" in {
       solve(clauses(holds), forallOp(exq)) should beSat
     }
-    // ignored: the result is sat
-    "negation fails" ignore {
+    "negation fails" in {
       solve(clauses(!holds), forallOp(exq)) should beUnsat
     }
   }
@@ -355,7 +344,7 @@ class ExtendedQuantifierTests
     val i  = new ConstantTerm("i")
     val p  = for (k <- 0 until 3)
              yield MonoSortedPredicate("p" + k, List(IntArray, Sort.Integer))
-    val exq = forallExq(a1, i, select(a1, i) === i)
+    val exq = forallExq((o, j) => o === j)
 
     def clauses(assertion : IFormula) = List(
       p(0)(a1, i)     :- (i === 0),
@@ -371,6 +360,61 @@ class ExtendedQuantifierTests
     }
     "negation fails" in {
       solve(clauses(!holds), forallOp(exq)) should beUnsat
+    }
+  }
+
+  "Two foralls in one assertion" - {
+    val a1 = IntArray.newConstant("a1")
+    val i  = new ConstantTerm("i")
+    val p  = for (k <- 0 until 2)
+             yield MonoSortedPredicate("p" + k, List(IntArray, Sort.Integer))
+    val exq = forallExq((o, j) => o === j)
+
+    def clauses(assertion : IFormula) = List(
+      p(0)(a1, i)     :- (i === 0),
+      p(0)(a1, i + 1) :- (p(0)(a1, i), i === select(a1, i), i < 3),
+      p(1)(a1, i)     :- (p(0)(a1, i), i >= 3),
+      false           :- (p(1)(a1, i), ~assertion)
+    )
+    val holds = expr2Formula(exq.morphism(a1, 0, 3)) &&&
+                expr2Formula(exq.morphism(a1, 0, 2))
+
+    "holds" in {
+      solve(clauses(holds), forallOp(exq)) should beSat
+    }
+    "negation fails" in {
+      solve(clauses(!holds), forallOp(exq)) should beUnsat
+    }
+  }
+
+  "Foralls with different numbers of ghost variables" - {
+    val a1 = IntArray.newConstant("a1")
+    val a2 = IntArray.newConstant("a2")
+    val i  = new ConstantTerm("i")
+    val c  = new ConstantTerm("c")
+    val p  = for (k <- 0 until 2)
+             yield MonoSortedPredicate(
+               "p" + k, List(IntArray, IntArray, Sort.Integer, Sort.Integer))
+    val exqIndex = forallExq((o, j) => o === j)
+    val exqAlien = forallExq((o, _) => o === c, Seq(c))
+
+    def clauses(assertion : IFormula) = List(
+      p(0)(a1, a2, i, c)     :- (i === 0, c === 42),
+      p(0)(a1, a2, i + 1, c) :- (p(0)(a1, a2, i, c), i === select(a1, i),
+                                 c === select(a2, i), i < 3),
+      p(1)(a1, a2, i, c)     :- (p(0)(a1, a2, i, c), i >= 3),
+      false                  :- (p(1)(a1, a2, i, c), ~assertion)
+    )
+    val holds = expr2Formula(exqIndex.morphism(a1, 0, 3)) &&&
+                expr2Formula(exqAlien.morphism(a2, 0, 3, c))
+
+    "holds" in {
+      solve(clauses(holds), forallOp(exqIndex), forallOp(exqAlien)) should
+        beSat
+    }
+    "negation fails" in {
+      solve(clauses(!holds), forallOp(exqIndex), forallOp(exqAlien)) should
+        beUnsat
     }
   }
 }

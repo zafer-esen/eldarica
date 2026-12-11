@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2024 Jesper Amilon, Zafer Esen, Philipp Ruemmer.
+ * Copyright (c) 2024-2026 Jesper Amilon, Zafer Esen, Philipp Ruemmer.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -37,7 +37,8 @@ import lazabs.horn.preprocessor.HornPreprocessor
 import InstrumentationOperator.GhostVar
 import lazabs.horn.extendedquantifiers.theories.AbstractExtendedQuantifier
 
-import scala.collection.mutable.{HashMap => MHashMap, HashSet => MHashSet}
+import scala.collection.mutable.{ArrayBuffer, HashMap => MHashMap,
+                                 HashSet => MHashSet}
 
 object GhostVariableAdder {
   type GhostVariableTerms = Seq[Map[GhostVar, ITerm]]
@@ -81,76 +82,40 @@ class GhostVariableAdder(
    */
   def expand(pred : Predicate, argNum : Int, sort : Sort)
   : Option[(Seq[(ITerm, Sort, String)], Option[ITerm])] = {
-    val allGhostVars : Seq[(ITerm, Sort, String)] =
-      (for ((exqApp, exqAppId) <- exqApps zipWithIndex) yield {
-        val baseName      = exqApp.exTheory.morphism.name
-        val instOp        = exqToInstrumentationOperator(exqApp.exTheory)
+    val ghostTerms        = new ArrayBuffer[(GhostVar, IConstant)]
+    val aggregateFormulas = new ArrayBuffer[IFormula]
 
-        val ghostVariableInds : GhostVariableInds = {
-          val numGhostVars    = instOp.ghostVars.size
+    for (exqApp <- exqApps) {
+      val instOp = exqToInstrumentationOperator(exqApp.exTheory)
+      val ghostVariableInds : GhostVariableInds =
+        for (_ <- 0 until numGhostRanges) yield {
+          val ghostVarToTerm =
+            for (ghostVar <- instOp.ghostVars) yield
+              ghostVar -> IConstant(new SortedConstantTerm(
+                s"${exqApp.exTheory.morphism.name}_${ghostVar.name}",
+                ghostVar.sort))
+          aggregateFormulas +=
+            instOp.ghostVarsToAggregateFormula(ghostVarToTerm.toMap)
 
-          for (numGhostRange <- 0 until numGhostRanges) yield {
-            val numNonGhostVars = argNum // excluding current arg
-            val numPrevGhostVarsFromSameExqApp = numGhostRange * numGhostVars
-            val numPrevGhostVarsFromOtherExqApps =
-              numGhostRanges * numGhostVars * exqAppId
-            val rangeStartInd =
-              numNonGhostVars + numPrevGhostVarsFromSameExqApp +
-              numPrevGhostVarsFromOtherExqApps + 1
-            val ghostVarToInd : Map[GhostVar, Int] =
-              instOp.ghostVars.zipWithIndex.map{
-                case (ghostVar, ghostInd) =>
-                  ghostVar -> (rangeStartInd + ghostInd)}.toMap
-            ghostVarToInd
+          val ghostVarToInd = new MHashMap[GhostVar, Int]
+          for ((ghostVar, term) <- ghostVarToTerm) {
+            ghostVarToInd.put(ghostVar, argNum + 1 + ghostTerms.size)
+            ghostTerms += ((ghostVar, term))
           }
+          ghostVarToInd.toMap
         }
+      exqAppToGhostVars.put(
+        exqApp,
+        exqAppToGhostVars.getOrElse(exqApp, Map()) + (pred -> ghostVariableInds))
+    }
 
-        /**
-         * There might be previously added ghost variables for this predicate
-         * for other exqApps (within this loop), extend existing records.
-         */
-        val prevMap: Map[Predicate, GhostVariableInds] =
-          exqAppToGhostVars.getOrElse(exqApp, Map())
-        val newMap: Map[Predicate, GhostVariableInds] =
-          Map(pred -> ghostVariableInds) ++ prevMap
-        exqAppToGhostVars.put(exqApp, newMap)
-
-        (for (_ <- 0 until numGhostRanges) yield {
-          val ghostVarToTerm = (for (ghostVar <- instOp.ghostVars) yield {
-            ghostVar -> IConstant(new SortedConstantTerm(
-              s"${baseName}_${ghostVar.name}", ghostVar.sort))
-          }).toMap
-          /**
-           * Update the formula we need to add to solutions during
-           * back-translation.
-           */
-          predToSolutionAggrFormula.update(
-            pred,
-            predToSolutionAggrFormula.getOrElse(pred, IExpression.i(true)) &&&
-            instOp.ghostVarsToAggregateFormula(ghostVarToTerm))
-          /**
-           * Also update the ghost terms in this predicate, these will be
-           * existentially quantified during back-translation of the solution.
-           */
-          predToGhostTerms.update(pred,
-            predToGhostTerms.getOrElse(pred, Nil) ++
-              ghostVarToTerm.values.map(_.c))
-          /**
-           * The terms need to be in the same order as the indexes assigned
-           * earlier, so we convert ghostVarToTerm into a seq and sort it.
-           */
-          assert(exqAppId < ghostVariableInds.size)
-          ghostVarToTerm.toSeq.sortBy(
-            p => ghostVariableInds(exqAppId)(p._1)).map{
-            case (ghostVar, ghostTerm) =>
-              (ghostTerm, ghostVar.sort, ghostTerm.c.name)
-          }
-        }).flatten
-      }).flatten
-
+    predToSolutionAggrFormula.put(pred, and(aggregateFormulas))
+    predToGhostTerms.put(pred, ghostTerms.map(_._2.c))
     expandedPredicates += pred
 
-    Some((allGhostVars, None))
+    Some((for ((ghostVar, term) <- ghostTerms)
+            yield (term, ghostVar.sort, term.c.name),
+          None))
   }
 
   override def setup(clauses          : Clauses,
